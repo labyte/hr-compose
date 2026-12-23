@@ -87,12 +87,14 @@ func InitFromDir(dir, path string) error {
 	return os.WriteFile(path, []byte(content), 0o644)
 }
 
-// scannedService 是扫描出的一个服务：sanitize 后的服务名、子文件夹绝对路径、启动命令及是否探测到。
+// scannedService 是扫描出的一个服务：sanitize 后的服务名、子文件夹绝对路径、启动命令、
+// 是否探测到，以及探测到的启动文件是否缺执行位（缺时生成 chmod 提示注释）。
 type scannedService struct {
 	name     string
 	dirPath  string
 	command  string
 	detected bool
+	needExec bool
 }
 
 // scanTemplate 扫描 dir 下的直接子文件夹生成编排文件内容，project 为写入的项目名。
@@ -124,7 +126,9 @@ func scanTemplate(dir, project string) (string, error) {
 		seen[name] = true
 		sub := filepath.Join(absDir, ent.Name())
 		cmd, detected := detectCommand(sub, name)
-		svcs = append(svcs, scannedService{name: name, dirPath: sub, command: cmd, detected: detected})
+		// 探测成功但文件缺执行位（刚部署的 644 产物常见）：生成提示注释引导先跑 chmod 再 up
+		needExec := detected && !isExecutable(cmd)
+		svcs = append(svcs, scannedService{name: name, dirPath: sub, command: cmd, detected: detected, needExec: needExec})
 	}
 	if len(svcs) == 0 {
 		return "", fmt.Errorf("%s 下未发现任何服务子目录", absDir)
@@ -145,6 +149,8 @@ func scanTemplate(dir, project string) (string, error) {
 		b.WriteString(":\n")
 		if !s.detected {
 			b.WriteString("    # TODO: 未探测到启动命令，请改成实际启动命令\n")
+		} else if s.needExec {
+			b.WriteString("    # 提示：启动文件缺执行位，先执行 hr-compose chmod 再 up\n")
 		}
 		b.WriteString("    command: ")
 		b.WriteString(yamlScalar(s.command))
@@ -155,13 +161,15 @@ func scanTemplate(dir, project string) (string, error) {
 	return b.String(), nil
 }
 
-// detectCommand 探测子文件夹的启动命令：优先同名可执行文件、bin/<name>，其次子目录里唯一带
-// 可执行位的文件；都找不到时回退占位 ./<name>（detected=false，调用方补 TODO 注释提示用户修改）。
+// detectCommand 探测子文件夹的启动命令：优先同名文件、bin/<name>（只要求是常规文件，
+// 不要求执行位——文件名与目录同名是强信号，刚部署的 644 产物也认，权限缺口交给 chmod 命令补），
+// 其次子目录里唯一带执行位的文件（异名文件没有名字佐证，执行位是区分程序与数据文件的唯一信号，
+// 不放宽）；都找不到时回退占位 ./<name>（detected=false，调用方补 TODO 注释提示用户修改）。
 func detectCommand(dir, name string) (string, bool) {
-	if p := filepath.Join(dir, name); isExecutable(p) {
+	if p := filepath.Join(dir, name); isRegularFile(p) {
 		return p, true
 	}
-	if p := filepath.Join(dir, "bin", name); isExecutable(p) {
+	if p := filepath.Join(dir, "bin", name); isRegularFile(p) {
 		return p, true
 	}
 	if p := onlyExecutable(dir); p != "" {
@@ -170,7 +178,8 @@ func detectCommand(dir, name string) (string, bool) {
 	return "./" + name, false
 }
 
-// isExecutable 判断路径是否为带可执行位的常规文件。
+// isExecutable 判断路径是否为带可执行位的常规文件。供探测 3（唯一可执行文件）与
+// 缺执行位提示判断使用；探测 1/2（同名/bin）只认常规文件、不要求执行位。
 func isExecutable(path string) bool {
 	fi, err := os.Stat(path)
 	if err != nil || fi.IsDir() {

@@ -1,6 +1,6 @@
 # hr-compose 离线安装与使用指南
 
-> 当前版本：**v0.6.2**
+> 当前版本：**v1.0.0-beta1**
 
 > 适用于**目标服务器无外网 / 受限内网**环境。本文假设你已经拿到了发行包（tar.gz），从「安装 → 使用 → 更新卸载」全流程说明。
 
@@ -9,7 +9,7 @@
 ## 1. 前置条件
 
 - **操作系统**：Linux（基于 systemd 的发行版，如 CentOS / Ubuntu / Debian）
-- **权限**：安装到 `/usr/local/bin` 需要 root；日常 `up` / `down` / `start` / `stop` / `restart` / `clean` 也需要 root（操作 `/etc/systemd/system`），`ps` / `logs` / `config` 普通用户即可
+- **权限**：安装到 `/usr/local/bin` 需要 root；日常 `up` / `down` / `start` / `stop` / `restart` / `clean` 也需要 root（操作 `/etc/systemd/system`），`ps` / `logs` / `config` 普通用户即可；`chmod` 只改业务文件执行位，文件属主是自己时无需 root
 - **自带命令**：`tar`（解压发行包），系统默认自带，无需额外安装
 - **无外部依赖**：hr-compose 是单一静态二进制，离线环境零依赖，装好即用
 
@@ -73,7 +73,13 @@ hr-compose init                    # 生成默认 hr-compose.yml 模板（已存
 hr-compose init services           # 扫描 services/ 子文件夹，每个子文件夹生成一个服务的初始配置
 ```
 
-`init` 生成的模板默认包含 `api` / `web` 两个示例服务（最小配置，`web` 依赖 `api`），演示 `depends_on` 依赖写法，可直接按需修改或删除。指定目录时（如 `hr-compose init services`）扫描其直接子文件夹，每个子文件夹作为一个服务，只写 `command` 与 `working_dir`，不含依赖；`command` 探测不到时用 `./<name>` 占位并加 TODO 提示。
+`init` 生成的模板默认包含 `api` / `web` 两个示例服务（最小配置，`web` 依赖 `api`），演示 `depends_on` 依赖写法，可直接按需修改或删除。指定目录时（如 `hr-compose init services`）扫描其直接子文件夹，每个子文件夹作为一个服务，只写 `command` 与 `working_dir`，不含依赖；同名文件 / `bin/<同名>` 不要求执行位即探测为启动命令（刚部署的 644 产物也认，缺执行位时加提示注释），探测不到时用 `./<name>` 占位并加 TODO 提示。刚部署的产物推荐按以下顺序走：
+
+```bash
+hr-compose init services            # 1. 扫描生成 yml（644 二进制也能探测到）
+hr-compose chmod                    # 2. 为 command 对应的可执行文件补执行权限
+sudo hr-compose up                  # 3. 安装并启动
+```
 
 ### 3.2 编辑 `hr-compose.yml`
 
@@ -197,6 +203,7 @@ sudo hr-compose start api           # 启动已安装的服务（需先 up 过�
 sudo hr-compose enable api          # 设置开机启动（仅 enable，不启停）
 sudo hr-compose disable api         # 取消开机启动（仅 disable，不删 unit）
 sudo hr-compose clean api           # 清除日志（journal 清空 / file 截断）
+hr-compose chmod api                # 为 command 对应的可执行文件补执行权限（修复启动报 203/EXEC；不指定则全部）
 ```
 
 ### 3.7 停止并清理
@@ -220,6 +227,7 @@ sudo hr-compose down                # 逆序停止所有服务、disable、删�
 | `stop [name...]` / `start [name...]` | 停 / 启服务（保留 unit） | 是 |
 | `enable [name...]` / `disable [name...]` | 设置 / 取消开机启动 | 是 |
 | `clean [name...]` | 清除服务日志 | 是 |
+| `chmod [name...]` | 为服务 `command` 对应的可执行文件补执行权限（+x，幂等；裸命令名跳过，相对路径按 `working_dir` 解析） | 否（文件属主非当前用户时需 sudo） |
 | `down [name...]` | 停止并清理指定服务、删除 unit（只清理指定的） | 是 |
 
 > 所有接受服务名的命令都支持一次指定多个（`[name...]`），不指定则作用于全部。
@@ -256,6 +264,7 @@ sudo rm /usr/local/bin/hr-compose         # 2. 删除二进制（自定义目录
 - **`hr-compose: command not found`**：确认二进制安装路径在 `PATH` 中（用户态安装后 `source ~/.bashrc`）。
 - **`up` 报权限错误**：操作 `/etc/systemd/system` 需要 root，命令前加 `sudo`。
 - **服务状态始终不是 running**：`command` 必须前台运行，业务程序不能 daemonize，否则 systemd 认为服务未启动。
+- **启动报 `退出码 203/EXEC`**：`command` 指向的可执行文件不存在或缺执行权限（scp/解压部署的产物常见）。执行 `hr-compose chmod` 为配置中所有可执行文件补执行权限后重新 `up`/`start`。
 - **日志看不到内容**：按 `std_output` 分发——未配置默认 `null`（丢弃输出），日志由业务程序自行写文件，用 `tail -f` 查看；`journal` 走 `journalctl`；`file:` / `append:` 查看对应文件（可用 `log_file` 字段让 `logs` 提示正确路径）。
 - **`ps` 状态列为 `not-found`**：unit 未安装（还没 `up`，或已被 `down` 清理）时显示 `not-found`（未安装），与已安装但停止的 `stopped` 区分；仅当 systemctl 完全无输出时状态列显示 `-`，两种情况都不报错。
 - **卸载后日志残留**：`down` 在存在 journal 服务时会清空**整个系统** journal（journald 不支持按 unit 删除），与 hr-compose 无直接关联的日志也会被清空，属已知行为。

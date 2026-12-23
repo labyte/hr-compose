@@ -103,6 +103,9 @@ func TestInitFromDirScansServices(t *testing.T) {
 	if strings.Contains(content, ".git") || strings.Contains(content, "readme.txt") {
 		t.Errorf("隐藏目录/普通文件不应成为服务\n%s", content)
 	}
+	if strings.Contains(content, "缺执行位") {
+		t.Errorf("已带执行位的启动文件不应生成 chmod 提示注释\n%s", content)
+	}
 	// 生成的 yml 必须能通过 Load 校验
 	cfg, err := Load(out)
 	if err != nil {
@@ -149,5 +152,97 @@ func TestInitFromDirNameCollision(t *testing.T) {
 	}
 	if err := InitFromDir(services, filepath.Join(t.TempDir(), "hr-compose.yml")); err == nil {
 		t.Fatal("sanitize 后同名时应报错，不能静默覆盖其中一个")
+	}
+}
+
+// writeTemplateFile 造一个指定权限的文件（显式 chmod，避开 umask 对 WriteFile 的影响）。
+func writeTemplateFile(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("bin\n"), mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 刚部署的 644 同名二进制：不要求执行位也应探测命中（权限缺口交给 chmod），
+// 生成绝对路径 command 与缺执行位提示注释，而非误导性的 TODO 占位。
+func TestInitFromDirDetectsNonExecutableSameName(t *testing.T) {
+	services := filepath.Join(t.TempDir(), "services")
+	apiBin := filepath.Join(services, "api", "api")
+	writeTemplateFile(t, apiBin, 0o644)
+
+	out := filepath.Join(t.TempDir(), "hr-compose.yml")
+	if err := InitFromDir(services, out); err != nil {
+		t.Fatalf("InitFromDir: %v", err)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(b)
+	for _, want := range []string{
+		"command: " + apiBin,
+		"# 提示：启动文件缺执行位，先执行 hr-compose chmod 再 up",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("扫描生成应含 %q\n%s", want, content)
+		}
+	}
+	if strings.Contains(content, "TODO") || strings.Contains(content, "command: ./api") {
+		t.Errorf("644 同名文件不应回退占位\n%s", content)
+	}
+	if _, err := Load(out); err != nil {
+		t.Fatalf("扫描生成应能通过 Load 校验: %v", err)
+	}
+}
+
+// 644 的 bin/<同名> 同样不要求执行位即命中。
+func TestInitFromDirDetectsNonExecutableBinName(t *testing.T) {
+	services := filepath.Join(t.TempDir(), "services")
+	webBin := filepath.Join(services, "web", "bin", "web")
+	writeTemplateFile(t, webBin, 0o644)
+
+	out := filepath.Join(t.TempDir(), "hr-compose.yml")
+	if err := InitFromDir(services, out); err != nil {
+		t.Fatalf("InitFromDir: %v", err)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(b)
+	if !strings.Contains(content, "command: "+webBin) {
+		t.Errorf("应探测到 bin/<同名> 文件\n%s", content)
+	}
+	if !strings.Contains(content, "缺执行位") {
+		t.Errorf("缺执行位应生成提示注释\n%s", content)
+	}
+}
+
+// 探测 3 不放宽：目录里只有异名 644 文件（无名字佐证，可能是数据/配置文件）
+// 仍回退占位 + TODO，不猜。
+func TestInitFromDirUniqueNonExecutableStillPlaceholder(t *testing.T) {
+	services := filepath.Join(t.TempDir(), "services")
+	writeTemplateFile(t, filepath.Join(services, "api", "server"), 0o644)
+
+	out := filepath.Join(t.TempDir(), "hr-compose.yml")
+	if err := InitFromDir(services, out); err != nil {
+		t.Fatalf("InitFromDir: %v", err)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(b)
+	if !strings.Contains(content, "command: ./api") || !strings.Contains(content, "TODO") {
+		t.Errorf("异名 644 文件不应被探测，应回退占位 + TODO\n%s", content)
+	}
+	if strings.Contains(content, "缺执行位") {
+		t.Errorf("占位服务不应生成 chmod 提示注释\n%s", content)
 	}
 }
