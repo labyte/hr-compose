@@ -9,7 +9,7 @@
 ## 1. 前置条件
 
 - **操作系统**：Linux（基于 systemd 的发行版，如 CentOS / Ubuntu / Debian）
-- **权限**：安装到 `/usr/local/bin` 需要 root；日常 `up` / `down` / `start` / `stop` / `restart` / `clean` 也需要 root（操作 `/etc/systemd/system`），`ps` / `logs` / `config` 普通用户即可；`chmod` 只改业务文件执行位，文件属主是自己时无需 root
+- **权限**：安装到 `/usr/local/bin` 需要 root；日常 `up` / `down` / `start` / `stop` / `restart` / `clean` 也需要 root（操作 `/etc/systemd/system`），`ps` / `logs` / `config` / `yml` 普通用户即可；`chmod` 只改业务文件执行位，文件属主是自己时无需 root
 - **自带命令**：`tar`（解压发行包），系统默认自带，无需额外安装
 - **无外部依赖**：hr-compose 是单一静态二进制，离线环境零依赖，装好即用
 
@@ -220,6 +220,7 @@ sudo hr-compose down                # 逆序停止所有服务、disable、删�
 | --- | --- | --- |
 | `init [services-dir]` | 生成默认 `hr-compose.yml` 模板；指定目录时扫描子文件夹生成服务列表 | 否 |
 | `config [name...]` | 校验 yml、预览生成的 unit | 否 |
+| `yml` | 显示当前生效编排文件的路径与原文（不做校验） | 否 |
 | `up [name...]` | 生成 unit + enable + start（幂等；指定名字时带上其依赖） | 是 |
 | `ps` | 查看服务状态表 | 否 |
 | `logs [name...] [-f]` | 查看日志（`-f` 实时跟踪） | 否 |

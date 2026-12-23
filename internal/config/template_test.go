@@ -246,3 +246,87 @@ func TestInitFromDirUniqueNonExecutableStillPlaceholder(t *testing.T) {
 		t.Errorf("占位服务不应生成 chmod 提示注释\n%s", content)
 	}
 }
+
+// 混合大小写目录（.NET 发布常见）：探测须用原始目录名 AppTest 找 AppTest 文件，
+// 而不是 sanitize 后的小写服务名 apptest（Linux 大小写敏感，找小写必然落空）。
+// 服务名仍为 sanitize 后的 apptest（unit 文件名字符集约束）。
+func TestInitFromDirMixedCaseDirDetectsOriginalName(t *testing.T) {
+	for _, mode := range []os.FileMode{0o755, 0o644} {
+		services := filepath.Join(t.TempDir(), "services")
+		bin := filepath.Join(services, "AppTest", "AppTest")
+		writeTemplateFile(t, bin, mode)
+
+		out := filepath.Join(t.TempDir(), "hr-compose.yml")
+		if err := InitFromDir(services, out); err != nil {
+			t.Fatalf("InitFromDir: %v", err)
+		}
+		b, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := string(b)
+		if !strings.Contains(content, "apptest:") || !strings.Contains(content, "command: "+bin) {
+			t.Errorf("mode %04o：服务名应为 apptest 且探测到原始大小写文件\n%s", mode, content)
+		}
+		if strings.Contains(content, "TODO") {
+			t.Errorf("mode %04o：不应回退占位\n%s", mode, content)
+		}
+		if hasHint := strings.Contains(content, "缺执行位"); hasHint != (mode == 0o644) {
+			t.Errorf("mode %04o：缺执行位提示应为 %v\n%s", mode, mode == 0o644, content)
+		}
+		cfg, err := Load(out)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if _, ok := cfg.Services["apptest"]; !ok {
+			t.Errorf("服务名应为 sanitize 后的 apptest，实际 %v", cfg.Services)
+		}
+	}
+}
+
+// 次选探测：目录 MyApp 里程序叫小写 myapp，原始目录名未命中后按 sanitize 服务名命中。
+func TestInitFromDirFallsBackToSanitizedName(t *testing.T) {
+	services := filepath.Join(t.TempDir(), "services")
+	bin := filepath.Join(services, "MyApp", "myapp")
+	writeTemplateFile(t, bin, 0o755)
+
+	out := filepath.Join(t.TempDir(), "hr-compose.yml")
+	if err := InitFromDir(services, out); err != nil {
+		t.Fatalf("InitFromDir: %v", err)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if content := string(b); !strings.Contains(content, "command: "+bin) {
+		t.Errorf("次选探测应命中小写程序名\n%s", content)
+	}
+}
+
+// 模拟 .NET 自包含发布目录：同名程序 + 多个带执行位的 dll/so。
+// 探测 1 按原始目录名命中，不受探测 3"唯一可执行文件不唯一"影响。
+func TestInitFromDirDotNetPublishLayout(t *testing.T) {
+	services := filepath.Join(t.TempDir(), "services")
+	dir := filepath.Join(services, "AppTest")
+	bin := filepath.Join(dir, "AppTest")
+	writeTemplateFile(t, bin, 0o755)
+	for _, lib := range []string{"app3.dll", "libcoreclr.so", "System.Runtime.dll"} {
+		writeTemplateFile(t, filepath.Join(dir, lib), 0o755)
+	}
+
+	out := filepath.Join(t.TempDir(), "hr-compose.yml")
+	if err := InitFromDir(services, out); err != nil {
+		t.Fatalf("InitFromDir: %v", err)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(b)
+	if !strings.Contains(content, "command: "+bin) {
+		t.Errorf("应探测到同名程序而非受多执行位文件干扰\n%s", content)
+	}
+	if strings.Contains(content, "TODO") || strings.Contains(content, "缺执行位") {
+		t.Errorf("0755 同名程序不应有占位或缺执行位提示\n%s", content)
+	}
+}

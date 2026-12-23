@@ -153,6 +153,7 @@ sudo hr-compose down        # 停止并清理（删除 unit 文件）
 | `ps [-w]` | 带边框列出服务状态表（STATUS 合并状态 / ENABLED 开机启动 / PID / MEMORY 用量与上限 / UPTIME 运行时长），内存按匿名内存（与系统监视器口径一致，不含可回收页缓存）计算并转友好单位，终端下状态彩色显示、边框着暗灰（线条视觉上更细更暗，突出数据）；`-w`/`--watch` 实时刷新（默认每 2 秒在原表位置覆盖重绘，Ctrl+C 退出，`-i`/`--interval` 自定义刷新间隔） | `hr-compose ps -w` |
 | `logs [name...] [-f]` | 查看日志；`-f` 实时跟踪，按 `std_output` 分发（多个服务逐个查看）；`std_output=null` 且配了 `log_file` 时直接 tail 业务日志（`log_file` 支持 glob，解析到 mtime 最新的文件，适配 NLog 一类按日期切文件的业务库） | `hr-compose logs api -f` |
 | `config [name...] [--real]` | 校验 yml 并打印 service 内容：默认打印生成的 unit 预览（段头标注"预览"与完整 unit 文件路径）；`--real` 读取磁盘上实际的 unit 文件（段头标注"实际文件"，文件不存在时给出提示，可用于对比预览与实际差异） | `hr-compose config api --real` |
+| `yml` | 显示当前生效编排文件的路径与原文：先输出实际读取的文件路径（`--file` → 当前目录 → 主目录回退），再原样显示内容；不做校验（yml 写坏了也能查看，便于排查），无需 sudo | `hr-compose yml` |
 | `chmod [name...]` | 为服务 `command` 对应的可执行文件补执行权限（只叠加执行位，如 644 → 755，读写位不变），不指定则全部；部署产物缺执行位导致启动报 203/EXEC 时一键修复，幂等可重复执行。裸命令名（如 `python3`/`bash`）由系统 PATH 解析、跳过不动系统文件；相对路径按 `working_dir` 解析，缺 `working_dir` 时报错。纯文件系统操作，改自己的文件无需 sudo | `hr-compose chmod api web` |
 
 > 所有接受服务名的命令（`up`/`down`/`start`/`stop`/`restart`/`enable`/`disable`/`clean`/`logs`/`config`）都支持一次指定多个服务，如 `hr-compose restart api web`；不指定则作用于全部。`up` 指定服务会**自动带上其 `depends_on` 依赖**（docker-compose 风格，首次 `up web` 会连 `api` 一起安装启动）；`down` 指定服务**只清理指定的**，不连带依赖，需连带清理时显式列出。
@@ -311,7 +312,7 @@ services:
 
 ## 注意事项
 
-- **需要 root**：`up` / `down` / `start` / `stop` / `restart` / `clean` 操作 systemd（`/etc/systemd/system`）或日志，需 `sudo`。`ps` / `logs` / `config` 为只读，普通用户即可。`chmod` 只改业务文件的执行位，文件属主是自己时无需 sudo（属主不符时用 `sudo` 重试）。
+- **需要 root**：`up` / `down` / `start` / `stop` / `restart` / `clean` 操作 systemd（`/etc/systemd/system`）或日志，需 `sudo`。`ps` / `logs` / `config` / `yml` 为只读，普通用户即可。`chmod` 只改业务文件的执行位，文件属主是自己时无需 sudo（属主不符时用 `sudo` 重试）。
 - **`stop` 与 `down` 的区别**：`stop` 只停进程，保留 unit 文件与 enable 状态（可随时 `start` 恢复）；`down` 会删除 unit 并 disable（下次要 `up` 重建）。临时停服用 `stop`。
 - **unit 文件名带 project 前缀**：服务名只用小写字母、数字、`-`、`_`，unit 文件名 = `<name>-<service>.service`（`name` 同样限字符集）。不同目录配同名服务会落成不同 unit 文件，互不覆盖；同一 `name:` 下服务才互相编排（`depends_on` 仅 project 内生效）。
 - **强依赖与启动延迟语义**：`depends_on_required: true` 走 systemd `Requires=`——依赖被 `stop`/`down` 或启动失败时，systemd 会**联动停掉依赖方**（即便命令只指定了依赖）；因此 `down <dep>` 停掉某依赖时，强依赖它的服务也会被一并停（其 unit 仍安装着，可再 `start`）。`start_delay` 用 `ExecStartPre=/bin/sleep` 实现：先满足依赖启动顺序、依赖起来后再开始计时，但 `Restart=always` 的**每次自动重启都会再延时一次**，且延时计入启动超时——未配置 `start_timeout` 时恒写 `TimeoutStartSec=90`（同 systemd 默认），延时超过 90s 需显式配 `start_timeout` 放宽，否则启动会被判定超时失败。

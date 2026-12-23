@@ -125,7 +125,7 @@ func scanTemplate(dir, project string) (string, error) {
 		}
 		seen[name] = true
 		sub := filepath.Join(absDir, ent.Name())
-		cmd, detected := detectCommand(sub, name)
+		cmd, detected := detectCommand(sub, ent.Name(), name)
 		// 探测成功但文件缺执行位（刚部署的 644 产物常见）：生成提示注释引导先跑 chmod 再 up
 		needExec := detected && !isExecutable(cmd)
 		svcs = append(svcs, scannedService{name: name, dirPath: sub, command: cmd, detected: detected, needExec: needExec})
@@ -162,20 +162,25 @@ func scanTemplate(dir, project string) (string, error) {
 }
 
 // detectCommand 探测子文件夹的启动命令：优先同名文件、bin/<name>（只要求是常规文件，
-// 不要求执行位——文件名与目录同名是强信号，刚部署的 644 产物也认，权限缺口交给 chmod 命令补），
-// 其次子目录里唯一带执行位的文件（异名文件没有名字佐证，执行位是区分程序与数据文件的唯一信号，
-// 不放宽）；都找不到时回退占位 ./<name>（detected=false，调用方补 TODO 注释提示用户修改）。
-func detectCommand(dir, name string) (string, bool) {
-	if p := filepath.Join(dir, name); isRegularFile(p) {
-		return p, true
-	}
-	if p := filepath.Join(dir, "bin", name); isRegularFile(p) {
-		return p, true
+// 不要求执行位——文件名与目录同名是强信号，刚部署的 644 产物也认，权限缺口交给 chmod 命令补）。
+// 名字先用原始目录名 origName（Linux 大小写敏感，AppTest 目录里的程序就叫 AppTest，
+// 用 sanitize 后的小写服务名会找错），未命中再用 sanitize 服务名 svcName 找一遍
+// （覆盖目录 MyApp 里程序叫 myapp 的情形）。其次子目录里唯一带执行位的文件（异名文件没有
+// 名字佐证，执行位是区分程序与数据文件的唯一信号，不放宽）；都找不到时回退占位 ./<svcName>
+// （detected=false，调用方补 TODO 注释提示用户修改）。
+func detectCommand(dir, origName, svcName string) (string, bool) {
+	for _, n := range []string{origName, svcName} {
+		if p := filepath.Join(dir, n); isRegularFile(p) {
+			return p, true
+		}
+		if p := filepath.Join(dir, "bin", n); isRegularFile(p) {
+			return p, true
+		}
 	}
 	if p := onlyExecutable(dir); p != "" {
 		return p, true
 	}
-	return "./" + name, false
+	return "./" + svcName, false
 }
 
 // isExecutable 判断路径是否为带可执行位的常规文件。供探测 3（唯一可执行文件）与
